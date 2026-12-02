@@ -43,5 +43,8 @@ integrations:
     enabled: false
     amount: 1
     keys: [vote]
+boost:
+  # Keep rewards.keys.<id>.amount exact unless you explicitly want boosts to multiply it.
+  apply-to-key-amount: false
 maintenance:
   enabled: false
