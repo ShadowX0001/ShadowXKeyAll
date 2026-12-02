@@ -1,8 +1,38 @@
+# Countdown sound is played only at the configured remaining seconds below.
+# Set seconds: [] to disable countdown ticks while keeping the rest of the sound system.
 countdown:
   enabled: true
+  seconds: [5, 4, 3, 2, 1]
   sound: BLOCK_NOTE_BLOCK_PLING
   volume: 0.8
   pitch: 1.4
+  # Optional overrides for individual seconds. Any omitted value inherits the defaults above.
+  per-second:
+    "5":
+      enabled: true
+      sound: BLOCK_NOTE_BLOCK_HAT
+      volume: 0.7
+      pitch: 0.8
+    "4":
+      enabled: true
+      sound: BLOCK_NOTE_BLOCK_HAT
+      volume: 0.7
+      pitch: 0.9
+    "3":
+      enabled: true
+      sound: BLOCK_NOTE_BLOCK_HAT
+      volume: 0.8
+      pitch: 1.0
+    "2":
+      enabled: true
+      sound: BLOCK_NOTE_BLOCK_HAT
+      volume: 0.9
+      pitch: 1.1
+    "1":
+      enabled: true
+      sound: BLOCK_NOTE_BLOCK_PLING
+      volume: 1.0
+      pitch: 1.8
 reward:
   enabled: true
   sound: ENTITY_PLAYER_LEVELUP
