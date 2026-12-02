@@ -118,3 +118,24 @@ When installed, these placeholders are registered:
 - `ONLINE_ONLY` does not create offline queues.
 - Crate reward commands are integration fallbacks: Bukkit confirming that a command was dispatched does not prove the crate plugin actually granted the key. Test your exact crate command before enabling automatic cycles.
 - Paper 1.21.x is the supported target. Other Paper versions may work while APIs remain compatible. Server-side behavior still requires live testing on the target server.
+
+
+## Countdown sound and timer customization
+
+The countdown tick sound is controlled independently from chat countdown messages in `sounds.yml`:
+
+```yaml
+countdown:
+  enabled: true
+  seconds: [5, 4, 3, 2, 1]
+  sound: BLOCK_NOTE_BLOCK_PLING
+  volume: 0.8
+  pitch: 1.4
+  per-second:
+    "5": { enabled: true, sound: BLOCK_NOTE_BLOCK_HAT, volume: 0.7, pitch: 0.8 }
+    "1": { enabled: true, sound: BLOCK_NOTE_BLOCK_PLING, volume: 1.0, pitch: 1.8 }
+```
+
+Only the remaining seconds listed in `countdown.seconds` play a tick. Each second can override its sound, volume and pitch under `countdown.per-second.<seconds>`. Missing overrides inherit the main countdown sound. Set `countdown.enabled: false` or `seconds: []` to disable countdown ticks.
+
+Chat countdown enablement and trigger seconds are configured in `config.yml` under `countdown.chat.enabled` and `countdown.chat.seconds`. Edit the fully formatted message in `messages.yml` at `countdown.chat`. Timer intervals are stored per key in `rewards.yml` at `keys.<id>.interval-seconds`; change them in-game with `/keyall setinterval <id> <seconds>` or edit the YAML and run `/keyall reload`. The `/keyall timer <id> <seconds>` command changes only the current countdown.
