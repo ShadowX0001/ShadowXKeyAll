@@ -341,7 +341,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         if (announcements.getBoolean("channels.chat", true)) broadcast(text);
         addHistory("DISTRIBUTE key=" + id + " amount=" + count + " online=" + delivered + " queued=" + queued);
         nextRuns.put(id, System.currentTimeMillis() + interval(id));
-        countdownMarks.removeIf(mark -> mark.startsWith(id + ":") || mark.startsWith("chat:" + id + ":") || mark.startsWith("announce:" + id + ":"));
+        countdownMarks.removeIf(mark -> mark.startsWith(id + ":") || mark.startsWith("sound:" + id + ":") || mark.startsWith("chat:" + id + ":") || mark.startsWith("announce:" + id + ":"));
         saveData();
         getLogger().info("Key cycle " + id + ": delivered=" + delivered + ", queued=" + queued);
         sendDiscord("Key cycle **" + id + "**: delivered " + delivered + ", queued " + queued + ".");
