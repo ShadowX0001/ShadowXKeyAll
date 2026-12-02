@@ -80,7 +80,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         for (Player player : Bukkit.getOnlinePlayers()) {
             activity.put(player.getUniqueId(), System.currentTimeMillis());
             updateBar(player);
-            deliverPending(player);
+            if (timersRunning && getConfig().getBoolean("distribution.retry-pending-on-join", true)) deliverPending(player);
         }
         getLogger().info("Loaded " + nextRuns.size() + " independent key timer(s).");
         getLogger().info("ShadowXKeyAll enabled successfully.");
@@ -309,7 +309,9 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                 }
             }
         }
-        if (now - lastPendingRetry >= 10000L) {
+        // Never dispatch queued rewards while timers are stopped or maintenance is active.
+        if (timersRunning && !getConfig().getBoolean("maintenance.enabled", false)
+                && now - lastPendingRetry >= 10000L) {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 Map<String, Integer> queued = pending.get(player.getUniqueId());
                 if (queued != null && !queued.isEmpty()) deliverPending(player);
@@ -596,7 +598,8 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         Player p = e.getPlayer();
         activity.put(p.getUniqueId(), System.currentTimeMillis());
         applyJoinBonuses(p);
-        deliverPending(p);
+        if (timersRunning && !getConfig().getBoolean("maintenance.enabled", false)
+                && getConfig().getBoolean("distribution.retry-pending-on-join", true)) deliverPending(p);
         updateBar(p);
         updateScoreboard(p);
     }
@@ -642,15 +645,39 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                 }
                 case "start" -> {
                     long now = System.currentTimeMillis();
-                    pausedRemaining.forEach((id, left) -> nextRuns.put(id, now + left));
+                    pausedRemaining.forEach((id, left) -> { if (nextRuns.containsKey(id)) nextRuns.put(id, now + Math.max(1000L, left)); });
                     pausedRemaining.clear();
                     timersRunning = true;
                     for (String id : keyIds()) if (nextRuns.get(id) <= now) nextRuns.put(id, now + interval(id));
+                    saveData();
                     send(sender, msg("admin.started"));
                 }
-                case "stop" -> { timersRunning = false; pausedRemaining.clear(); send(sender, msg("admin.stopped")); }
-                case "pause" -> { if (timersRunning) for (String id : keyIds()) pausedRemaining.put(id, Math.max(0, nextRuns.get(id) - System.currentTimeMillis())); timersRunning = false; send(sender, msg("admin.paused")); }
-                case "resume" -> { timersRunning = true; pausedRemaining.forEach((id, left) -> nextRuns.put(id, System.currentTimeMillis() + left)); pausedRemaining.clear(); send(sender, msg("admin.resumed")); }
+                case "stop" -> {
+                    if (timersRunning) {
+                        long now = System.currentTimeMillis();
+                        for (String id : keyIds()) pausedRemaining.put(id, Math.max(1000L, nextRuns.get(id) - now));
+                    }
+                    timersRunning = false;
+                    saveData();
+                    send(sender, msg("admin.stopped"));
+                }
+                case "pause" -> {
+                    if (timersRunning) {
+                        long now = System.currentTimeMillis();
+                        for (String id : keyIds()) pausedRemaining.put(id, Math.max(1000L, nextRuns.get(id) - now));
+                    }
+                    timersRunning = false;
+                    saveData();
+                    send(sender, msg("admin.paused"));
+                }
+                case "resume" -> {
+                    long now = System.currentTimeMillis();
+                    pausedRemaining.forEach((id, left) -> { if (nextRuns.containsKey(id)) nextRuns.put(id, now + Math.max(1000L, left)); });
+                    pausedRemaining.clear();
+                    timersRunning = true;
+                    saveData();
+                    send(sender, msg("admin.resumed"));
+                }
                 case "reset" -> {
                     if (args.length < 2) throw new IllegalArgumentException("Usage: /keyall reset <keyId>");
                     requireKey(args[1]);
