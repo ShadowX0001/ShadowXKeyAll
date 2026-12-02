@@ -501,7 +501,8 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         int scheduleSlot = Math.max(0, Math.min(size - 1, gui.getInt("items.schedule.slot", Math.max(0, size - 14))));
         int historySlot = Math.max(0, Math.min(size - 1, gui.getInt("items.history.slot", Math.max(0, size - 13))));
         int pendingSlot = Math.max(0, Math.min(size - 1, gui.getInt("items.pending.slot", size - 5)));
-        Set<Integer> reservedSlots = new HashSet<>(Arrays.asList(overviewSlot, scheduleSlot, historySlot, pendingSlot));
+        int settingsSlot = Math.max(0, Math.min(size - 1, gui.getInt("items.settings.slot", size - 1)));
+        Set<Integer> reservedSlots = new HashSet<>(Arrays.asList(overviewSlot, scheduleSlot, historySlot, pendingSlot, settingsSlot));
         String nearestId = nearestTimer();
         String nextText = nearestId == null ? "--:--" : format(Math.max(0, nextRuns.get(nearestId) - System.currentTimeMillis()));
         List<String> overviewLore = new ArrayList<>();
@@ -540,6 +541,11 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         List<String> lore = gui.getStringList("items.pending.lore").stream().map(s -> color(s.replace("%pending_total%", String.valueOf(total)))).toList();
         inv.setItem(Math.max(0, Math.min(size - 1, pendingSlot)), item(material(gui.getString("items.pending.material", "CHEST"), Material.CHEST),
                 color(gui.getString("items.pending.name", "&aYour Pending Keys")), lore));
+        if (p.hasPermission("shadowxkeyall.admin")) {
+            inv.setItem(settingsSlot, item(material(gui.getString("items.settings.material", "COMPARATOR"), Material.COMPARATOR),
+                    gui.getString("items.settings.name", "&c&lAdmin Settings"),
+                    gui.getStringList("items.settings.lore").stream().map(this::color).toList()));
+        }
         p.openInventory(inv);
     }
 
@@ -555,9 +561,12 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         String title = e.getView().getTitle();
         if (title.equals(color(gui.getString("title", "&8ShadowXKeyAll")))) {
             e.setCancelled(true);
+            if (e.getWhoClicked() instanceof Player player
+                    && e.getRawSlot() == gui.getInt("items.settings.slot", 44)
+                    && player.hasPermission("shadowxkeyall.admin")) openAdminGui(player);
             return;
         }
-        if (title.equals(color("&8ShadowXKeyAll Admin Settings"))) {
+        if (title.equals(color(gui.getString("admin.title", "&8ShadowXKeyAll Admin Settings")))) {
             e.setCancelled(true);
             if (!(e.getWhoClicked() instanceof Player player) || e.getRawSlot() >= e.getView().getTopInventory().getSize()) return;
             switch (e.getRawSlot()) {
@@ -566,6 +575,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                 case 14 -> toggleSetting(player, "countdown.chat.enabled");
                 case 16 -> toggleSetting(player, "countdown.scoreboard.enabled");
                 case 22 -> toggleSetting(player, "maintenance.enabled");
+                case 24 -> toggleSetting(player, "announcements.enabled");
                 default -> { return; }
             }
             openAdminGui(player);
@@ -581,12 +591,12 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     }
 
     private void openAdminGui(Player player) {
-        Inventory inv = Bukkit.createInventory(null, 27, color("&8ShadowXKeyAll Admin Settings"));
-        Material[] mats = {Material.DRAGON_BREATH, Material.FEATHER, Material.PAPER, Material.OAK_SIGN, Material.REDSTONE_BLOCK};
+        Inventory inv = Bukkit.createInventory(null, 27, color(gui.getString("admin.title", "&8ShadowXKeyAll Admin Settings")));
+        Material[] mats = {Material.DRAGON_BREATH, Material.FEATHER, Material.PAPER, Material.OAK_SIGN, Material.REDSTONE_BLOCK, Material.BELL};
         String[] paths = {"countdown.bossbar.enabled", "countdown.actionbar.enabled", "countdown.chat.enabled",
-                "countdown.scoreboard.enabled", "maintenance.enabled"};
-        String[] names = {"BossBar", "ActionBar", "Chat Countdown", "Scoreboard", "Maintenance Mode"};
-        int[] slots = {10, 12, 14, 16, 22};
+                "countdown.scoreboard.enabled", "maintenance.enabled", "announcements.enabled"};
+        String[] names = {"BossBar", "ActionBar", "Chat Countdown", "Scoreboard", "Maintenance Mode", "Announcements"};
+        int[] slots = {10, 12, 14, 16, 22, 24};
         for (int i = 0; i < slots.length; i++) {
             boolean enabled = getConfig().getBoolean(paths[i], false);
             inv.setItem(slots[i], item(mats[i], (enabled ? "&a&lON " : "&c&lOFF ") + names[i],
