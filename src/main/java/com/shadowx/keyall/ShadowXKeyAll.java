@@ -22,6 +22,8 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.net.URI;
@@ -128,6 +130,17 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         }
     }
 
+    private void mergeResourceDefaults(FileConfiguration target, String resourceName) {
+        try (InputStreamReader reader = new InputStreamReader(getResource(resourceName), StandardCharsets.UTF_8)) {
+            YamlConfiguration defaults = YamlConfiguration.loadConfiguration(reader);
+            target.setDefaults(defaults);
+            target.options().copyDefaults(true);
+            target.save(file(resourceName));
+        } catch (Exception ex) {
+            getLogger().warning("Could not sync default settings for " + resourceName + ": " + ex.getMessage());
+        }
+    }
+
     private void loadAllFiles() {
         if (!getDataFolder().exists()) getDataFolder().mkdirs();
         String[] names = {"messages.yml", "rewards.yml", "announcements.yml", "gui.yml", "schedules.yml", "sounds.yml"};
@@ -148,6 +161,14 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         playersData = loadYaml("data/players.yml");
         getLogger().info("Loading data/history.yml...");
         historyData = loadYaml("data/history.yml");
+        // Merge newly added defaults into existing files without overwriting administrator values.
+        mergeResourceDefaults(getConfig(), "config.yml");
+        mergeResourceDefaults(messages, "messages.yml");
+        mergeResourceDefaults(rewards, "rewards.yml");
+        mergeResourceDefaults(announcements, "announcements.yml");
+        mergeResourceDefaults(gui, "gui.yml");
+        mergeResourceDefaults(schedules, "schedules.yml");
+        mergeResourceDefaults(sounds, "sounds.yml");
         validateConfiguration();
     }
 
