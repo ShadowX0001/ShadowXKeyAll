@@ -33,3 +33,13 @@ items:
     name: "&aYour Pending Keys"
     lore:
       - "&7%pending_total% key(s) waiting"
+
+  settings:
+    slot: 44
+    material: COMPARATOR
+    name: "&c&lAdmin Settings"
+    lore:
+      - "&7Open the full KeyAll control panel"
+      - "&eClick to manage announcements and displays"
+admin:
+  title: "&8&lShadowX &7» &c&lControl Center"
