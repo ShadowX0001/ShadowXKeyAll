@@ -9,7 +9,7 @@ admin:
   resumed: "&aTimers resumed."
 countdown:
   actionbar: "&bNext key in &f%time%"
-  chat: "&8&m----------&r &b&lKEY DROP INCOMING &8&m----------\n&3✦ &fNext &b%key% &fkey arrives in &e&l%time%&f! &3✦"
+  chat: "&8&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n&b&l✦  KEY DROP COUNTDOWN  ✦\n&8&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n&7Next reward: &b&l%key%\n&7Arriving in: &e&l%time%\n&3» &fGet ready! &8• &dShadowXKeyAll\n&8&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 announcements:
   warning: "&8[&b&lKEYALL&8] &fPrepare yourself! &b%key% &fkey drops in &e&l%time%&f! &8» &3Get ready!"
   distributed: "&8[&a&lKEY DROP&8] &fSuccessfully distributed &a&l%amount%x &b%key% &fkey(s)! &8(&aOnline: %online% &8| &eQueued: %offline%&8)"
