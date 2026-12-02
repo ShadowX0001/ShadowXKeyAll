@@ -228,9 +228,13 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     private Set<String> keyIds() { return new LinkedHashSet<>(nextRuns.keySet()); }
     private String displayName(String id) { return color(rewards.getString("keys." + id + ".display-name", id)); }
     private int amount(String id) {
+        // The configured key amount is authoritative by default. Boost multipliers
+        // only alter payouts when the administrator explicitly opts in via config.yml.
         int base = Math.max(1, rewards.getInt("keys." + id + ".amount", 1));
-        if (boostExpiresAt > System.currentTimeMillis() && boostMultiplier > 1.0)
+        boolean boostAffectsAmounts = getConfig().getBoolean("boost.apply-to-key-amount", false);
+        if (boostAffectsAmounts && boostExpiresAt > System.currentTimeMillis() && boostMultiplier > 1.0) {
             return Math.max(1, (int) Math.ceil(base * boostMultiplier));
+        }
         return base;
     }
     private long interval(String id) {
@@ -444,7 +448,8 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         bar.setTitle(color(title.replace("%time%", format(left)).replace("%key%", displayName(id))));
         bar.setColor(barColor()); bar.setStyle(barStyle());
         long total = interval(id);
-        bar.setProgress(Math.max(0, Math.min(1, 1.0 - (double) left / total)));
+        // BossBar progress represents remaining time: full at cycle start, empty at zero.
+        bar.setProgress(Math.max(0, Math.min(1, (double) left / Math.max(1L, total))));
         if (!bar.getPlayers().contains(p)) bar.addPlayer(p);
     }
 
