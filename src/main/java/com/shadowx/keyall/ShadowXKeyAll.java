@@ -263,8 +263,9 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         if (timersRunning && !getConfig().getBoolean("maintenance.enabled", false)) {
             for (String id : new ArrayList<>(nextRuns.keySet())) {
                 long left = Math.max(0, (nextRuns.get(id) - now + 999) / 1000);
-                if (left > 0 && left <= 10 && sounds.getBoolean("countdown.enabled", true)
-                        && countdownMarks.add(id + ":" + left)) playAll("countdown");
+                if (left > 0 && sounds.getBoolean("countdown.enabled", true)
+                        && sounds.getIntegerList("countdown.seconds").contains((int) left)
+                        && countdownMarks.add("sound:" + id + ":" + left)) playCountdown(left);
                 announceCountdown(id, left);
                 if (now >= nextRuns.get(id)) distribute(id);
             }
@@ -1051,6 +1052,22 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                     .exceptionally(error -> { getLogger().warning("Discord webhook request failed: " + error.getMessage()); return null; });
         } catch (IllegalArgumentException ex) {
             getLogger().warning("Invalid Discord webhook URL in config.yml.");
+        }
+    }
+
+    private void playCountdown(long secondsLeft) {
+        String specific = "countdown.per-second." + secondsLeft;
+        String name = sounds.getString(specific + ".sound", sounds.getString("countdown.sound", "BLOCK_NOTE_BLOCK_PLING"));
+        float volume = (float) sounds.getDouble(specific + ".volume", sounds.getDouble("countdown.volume", 0.8));
+        float pitch = (float) sounds.getDouble(specific + ".pitch", sounds.getDouble("countdown.pitch", 1.4));
+        boolean enabled = sounds.getBoolean(specific + ".enabled", true);
+        if (!enabled) return;
+        try {
+            Sound sound = Sound.valueOf(name.toUpperCase(Locale.ROOT));
+            for (Player player : Bukkit.getOnlinePlayers())
+                player.playSound(player.getLocation(), sound, volume, pitch);
+        } catch (IllegalArgumentException ex) {
+            getLogger().warning("Invalid countdown sound in sounds.yml at " + specific + ": " + name);
         }
     }
 
