@@ -3,14 +3,14 @@
 # Available tokens: %player%, %uuid%, %key%, %key_name%, %amount%.
 key-commands:
   default: []
-  # Example for a crate plugin: ["crazycrates give virtual %key% %amount% %player%"]
+  # Example: ["crazycrates give virtual %key% %amount% %player%"]
   default-command: ""
 timer:
   start-on-enable: true
   save-interval-seconds: 30
 distribution:
-  default-mode: ONLINE_AND_OFFLINE # ONLINE_ONLY, OFFLINE_ONLY, ONLINE_AND_OFFLINE
-  retry-pending-on-join: true
+  # Each timer cycle pays only eligible players currently online.
+  default-mode: ONLINE_ONLY
 eligibility:
   require-not-afk: false
   afk-timeout-seconds: 300
@@ -43,8 +43,5 @@ integrations:
     enabled: false
     amount: 1
     keys: [vote]
-boost:
-  # Keep rewards.keys.<id>.amount exact unless you explicitly want boosts to multiply it.
-  apply-to-key-amount: false
 maintenance:
   enabled: false
