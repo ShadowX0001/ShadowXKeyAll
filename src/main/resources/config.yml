@@ -3,7 +3,8 @@ timer:
   interval-seconds: 3600
   start-on-enable: true
 distribution:
-  mode: ONLINE_AND_OFFLINE
+  # Only currently online, eligible players receive each cycle. No offline queue.
+  mode: ONLINE_ONLY
   amount: 1
   key-id: vote
   commands:
