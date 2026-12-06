@@ -335,12 +335,26 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     }
 
     private List<String> configuredRewardCommands(String id) {
+        // One key reward must execute exactly ONE crate-grant command.
+        // Older builds ran every entry in commands, so a stale CrazyCrates
+        // command plus a new Phoenix command could grant two keys per cycle.
         List<String> commands = rewards.getStringList("keys." + id + ".commands");
-        if (!commands.isEmpty()) return commands;
+        if (!commands.isEmpty()) {
+            LinkedHashSet<String> unique = new LinkedHashSet<>();
+            for (String command : commands) if (command != null && !command.isBlank()) unique.add(command.trim());
+            if (unique.size() > 1) getLogger().warning("Key '" + id + "' has multiple reward commands; using the LAST configured command only to prevent duplicate crate grants. Use /keyall setcommand to replace the old command.");
+            if (!unique.isEmpty()) {
+                List<String> values = new ArrayList<>(unique);
+                return List.of(values.get(values.size() - 1));
+            }
+        }
         String single = rewards.getString("keys." + id + ".command", "").trim();
         if (!single.isEmpty()) return List.of(single);
         commands = getConfig().getStringList("key-commands.default");
-        if (!commands.isEmpty()) return commands;
+        if (!commands.isEmpty()) {
+            String last = commands.stream().filter(v -> v != null && !v.isBlank()).reduce((a, b) -> b).orElse("");
+            if (!last.isBlank()) return List.of(last);
+        }
         String global = getConfig().getString("key-commands.default-command", "").trim();
         return global.isEmpty() ? Collections.emptyList() : List.of(global);
     }
@@ -673,11 +687,13 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                     requireKey(args[1]);
                     String commandText = String.join(" ", Arrays.copyOfRange(args, 2, args.length));
                     if (commandText.startsWith("/")) commandText = commandText.substring(1);
-                    List<String> commands = new ArrayList<>(rewards.getStringList("keys." + args[1] + ".commands"));
-                    commands.add(commandText);
-                    rewards.set("keys." + args[1] + ".commands", commands);
+                    // Keep one active crate provider command per key. This replaces
+                    // stale provider commands instead of stacking another key grant.
+                    rewards.set("keys." + args[1] + ".commands", List.of(commandText));
+                    rewards.set("keys." + args[1] + ".command", null);
                     saveRewards();
-                    send(sender, "&aAdded reward command for &b" + args[1] + "&a. Total: &f" + commands.size());
+                    send(sender, "&aReplaced the active crate command for &b" + args[1]
+                            + "&a. Exactly one crate command will run per reward.");
                 }
                 case "listcommands" -> {
                     if (args.length < 2) throw new IllegalArgumentException("Usage: /keyall listcommands <keyId>");
