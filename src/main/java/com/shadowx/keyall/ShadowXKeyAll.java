@@ -38,7 +38,6 @@ import java.util.*;
 public final class ShadowXKeyAll extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
     private final Map<String, Long> nextRuns = new LinkedHashMap<>();
     private final Map<String, Long> pausedRemaining = new HashMap<>();
-    private final Map<UUID, Map<String, Integer>> pending = new HashMap<>();
     private final Map<UUID, Long> activity = new HashMap<>();
     private final Map<UUID, BossBar> bars = new HashMap<>();
     private final Map<UUID, org.bukkit.scoreboard.Scoreboard> scoreboards = new HashMap<>();
@@ -48,9 +47,6 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     private BukkitTask ticker;
     private boolean timersRunning;
     private long lastSave;
-    private long lastPendingRetry;
-    private double boostMultiplier = 1.0;
-    private long boostExpiresAt = 0L;
     private Listener voteListener;
 
     @Override public void onEnable() {
@@ -80,7 +76,6 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         for (Player player : Bukkit.getOnlinePlayers()) {
             activity.put(player.getUniqueId(), System.currentTimeMillis());
             updateBar(player);
-            if (timersRunning && getConfig().getBoolean("distribution.retry-pending-on-join", true)) deliverPending(player);
         }
         getLogger().info("Loaded " + nextRuns.size() + " independent key timer(s).");
         getLogger().info("ShadowXKeyAll enabled successfully.");
@@ -207,38 +202,23 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
             if (timers.contains(id + ".paused-remaining")) pausedRemaining.put(id, timers.getLong(id + ".paused-remaining"));
         }
         timersRunning = playersData.getBoolean("state.running", getConfig().getBoolean("timer.start-on-enable", true));
-        boostMultiplier = Math.max(1.0, playersData.getDouble("state.boost-multiplier", 1.0));
-        boostExpiresAt = playersData.getLong("state.boost-expires-at", 0L);
-        ConfigurationSection queued = playersData.getConfigurationSection("pending");
-        if (queued != null) for (String uuidText : queued.getKeys(false)) {
-            try {
-                UUID uuid = UUID.fromString(uuidText);
-                ConfigurationSection perPlayer = queued.getConfigurationSection(uuidText);
-                if (perPlayer == null) continue;
-                Map<String, Integer> map = new HashMap<>();
-                for (String key : perPlayer.getKeys(false)) {
-                    int amount = perPlayer.getInt(key);
-                    if (amount > 0) map.put(key, amount);
-                }
-                if (!map.isEmpty()) pending.put(uuid, map);
-            } catch (IllegalArgumentException ex) { getLogger().warning("Ignoring invalid player UUID in data/players.yml: " + uuidText); }
-        }
+        // Purge pending entries from older queue-enabled versions; no pending delivery exists now.
+        playersData.set("pending", null);
+        playersData.set("state.boost-multiplier", null);
+        playersData.set("state.boost-expires-at", null);
+
         history.clear();
         history.addAll(historyData.getStringList("entries"));
     }
 
     private void saveData() {
         playersData.set("state.running", timersRunning);
-        playersData.set("state.boost-multiplier", boostMultiplier);
-        playersData.set("state.boost-expires-at", boostExpiresAt);
         playersData.set("timers", null);
         for (String id : nextRuns.keySet()) {
             playersData.set("timers." + id + ".next-run", nextRuns.get(id));
             if (pausedRemaining.containsKey(id)) playersData.set("timers." + id + ".paused-remaining", pausedRemaining.get(id));
         }
-        playersData.set("pending", null);
-        pending.forEach((uuid, map) -> map.forEach((key, amount) ->
-            playersData.set("pending." + uuid + "." + key, amount)));
+        playersData.set("pending", null); // remove legacy pending data from disk
         try { playersData.save(file("data/players.yml")); }
         catch (IOException ex) { getLogger().severe("Could not save data/players.yml: " + ex.getMessage()); }
         historyData.set("entries", history);
@@ -249,15 +229,9 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     private Set<String> keyIds() { return new LinkedHashSet<>(nextRuns.keySet()); }
     private String displayName(String id) { return color(rewards.getString("keys." + id + ".display-name", id)); }
     private int amount(String id) {
-        // The configured key amount is authoritative by default. Boost multipliers
-        // only alter payouts when the administrator explicitly opts in via config.yml.
-        int base = Math.max(1, rewards.getInt("keys." + id + ".amount", 1));
-        boolean boostAffectsAmounts = getConfig().getBoolean("boost.apply-to-key-amount", false);
-        if (boostAffectsAmounts && boostExpiresAt > System.currentTimeMillis() && boostMultiplier > 1.0) {
-            return Math.max(1, (int) Math.ceil(base * boostMultiplier));
-        }
-        return base;
+        return Math.max(1, rewards.getInt("keys." + id + ".amount", 1));
     }
+
     private long interval(String id) {
         String base = "keys." + id + ".";
         long seconds = Math.max(1, rewards.getLong(base + "interval-seconds", 3600));
@@ -275,12 +249,6 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     private void tick() {
         if (!getConfig().getBoolean("maintenance.enabled", false)) runSchedules();
         long now = System.currentTimeMillis();
-        if (boostExpiresAt > 0 && now >= boostExpiresAt) {
-            boostMultiplier = 1.0;
-            boostExpiresAt = 0L;
-            saveData();
-            broadcast("&eKeyAll boost has expired.");
-        }
         if (timersRunning && !getConfig().getBoolean("maintenance.enabled", false)) {
             for (String id : new ArrayList<>(nextRuns.keySet())) {
                 long left = Math.max(0, (nextRuns.get(id) - now + 999) / 1000);
@@ -309,15 +277,6 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                 }
             }
         }
-        // Never dispatch queued rewards while timers are stopped or maintenance is active.
-        if (timersRunning && !getConfig().getBoolean("maintenance.enabled", false)
-                && now - lastPendingRetry >= 10000L) {
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                Map<String, Integer> queued = pending.get(player.getUniqueId());
-                if (queued != null && !queued.isEmpty()) deliverPending(player);
-            }
-            lastPendingRetry = now;
-        }
         if (now - lastSave >= Math.max(10, getConfig().getLong("timer.save-interval-seconds", 30)) * 1000L) {
             saveData(); lastSave = now;
         }
@@ -340,38 +299,23 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     }
 
     private void distribute(String id) {
-        int delivered = 0, queued = 0, count = amount(id);
-        String distributionMode = mode(id).toUpperCase(Locale.ROOT);
-        if (!distributionMode.equals("OFFLINE_ONLY")) for (Player p : Bukkit.getOnlinePlayers()) {
-            if (!eligible(p, id)) continue;
-            int actualCount = count;
-            double luckyChance = rewards.getDouble("keys." + id + ".lucky-chance-percent", 0.0);
-            if (luckyChance > 0 && java.util.concurrent.ThreadLocalRandom.current().nextDouble(100.0) < luckyChance)
-                actualCount += Math.max(1, rewards.getInt("keys." + id + ".lucky-extra-amount", 1));
-            if (give(p, id, actualCount)) delivered++;
-            else queue(p.getUniqueId(), id, actualCount);
-        }
-        if (!distributionMode.equals("ONLINE_ONLY")) {
-            for (org.bukkit.OfflinePlayer off : Bukkit.getOfflinePlayers()) {
-                if (off.isOnline() || !off.hasPlayedBefore()) continue;
-                queue(off.getUniqueId(), id, count);
-                queued++;
-            }
+        int delivered = 0;
+        int count = amount(id);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!eligible(player, id)) continue;
+            if (give(player, id, count)) delivered++;
+            else getLogger().warning("Reward command failed for " + player.getName() + " (key=" + id + "); no retry will be queued.");
         }
         String text = announcements.getString("messages.distributed", msg("announcements.distributed"));
         text = text.replace("%key%", displayName(id)).replace("%amount%", String.valueOf(count))
-                .replace("%online%", String.valueOf(delivered)).replace("%offline%", String.valueOf(queued));
+                .replace("%online%", String.valueOf(delivered)).replace("%offline%", "0");
         if (announcements.getBoolean("channels.chat", true)) broadcast(text);
-        addHistory("DISTRIBUTE key=" + id + " amount=" + count + " online=" + delivered + " queued=" + queued);
+        addHistory("DISTRIBUTE key=" + id + " amount=" + count + " online=" + delivered + " offline=0");
         nextRuns.put(id, System.currentTimeMillis() + interval(id));
         countdownMarks.removeIf(mark -> mark.startsWith(id + ":") || mark.startsWith("sound:" + id + ":") || mark.startsWith("chat:" + id + ":") || mark.startsWith("announce:" + id + ":"));
         saveData();
-        getLogger().info("Key cycle " + id + ": delivered=" + delivered + ", queued=" + queued);
-        sendDiscord("Key cycle **" + id + "**: delivered " + delivered + ", queued " + queued + ".");
-    }
-
-    private void queue(UUID uuid, String id, int count) {
-        pending.computeIfAbsent(uuid, ignored -> new HashMap<>()).merge(id, count, Integer::sum);
+        getLogger().info("Key cycle " + id + ": delivered=" + delivered + ", offline queue disabled.");
+        sendDiscord("Key cycle **" + id + "**: delivered " + delivered + " online rewards. Offline queue disabled.");
     }
 
     private boolean eligible(Player p, String id) {
@@ -439,19 +383,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         return true;
     }
 
-    private void deliverPending(Player player) {
-        if (getConfig().getBoolean("maintenance.enabled", false)) return;
-        if (!getConfig().getBoolean("distribution.retry-pending-on-join", true)) return;
-        Map<String, Integer> map = pending.get(player.getUniqueId());
-        if (map == null || map.isEmpty()) return;
-        for (String id : new ArrayList<>(map.keySet())) {
-            if (!eligible(player, id)) continue;
-            int count = map.getOrDefault(id, 0);
-            if (count > 0 && give(player, id, count)) map.remove(id);
-        }
-        if (map.isEmpty()) pending.remove(player.getUniqueId());
-        saveData();
-    }
+
 
     private void updateBar(Player p) {
         if (!getConfig().getBoolean("countdown.bossbar.enabled", true)) {
@@ -500,9 +432,9 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         int overviewSlot = Math.max(0, Math.min(size - 1, gui.getInt("items.overview.slot", 4)));
         int scheduleSlot = Math.max(0, Math.min(size - 1, gui.getInt("items.schedule.slot", Math.max(0, size - 14))));
         int historySlot = Math.max(0, Math.min(size - 1, gui.getInt("items.history.slot", Math.max(0, size - 13))));
-        int pendingSlot = Math.max(0, Math.min(size - 1, gui.getInt("items.pending.slot", size - 5)));
+        int statusSlot = Math.max(0, Math.min(size - 1, gui.getInt("items.status.slot", size - 5)));
         int settingsSlot = Math.max(0, Math.min(size - 1, gui.getInt("items.settings.slot", size - 1)));
-        Set<Integer> reservedSlots = new HashSet<>(Arrays.asList(overviewSlot, scheduleSlot, historySlot, pendingSlot, settingsSlot));
+        Set<Integer> reservedSlots = new HashSet<>(Arrays.asList(overviewSlot, scheduleSlot, historySlot, statusSlot, settingsSlot));
         String nearestId = nearestTimer();
         String nextText = nearestId == null ? "--:--" : format(Math.max(0, nextRuns.get(nearestId) - System.currentTimeMillis()));
         List<String> overviewLore = new ArrayList<>();
@@ -537,10 +469,10 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         inv.setItem(Math.max(0, Math.min(size - 1, historySlot)),
                 item(material(gui.getString("items.history.material", "BOOK"), Material.BOOK),
                         gui.getString("items.history.name", "&bDistribution History"), historyLore));
-        int total = pending.getOrDefault(p.getUniqueId(), Collections.emptyMap()).values().stream().mapToInt(Integer::intValue).sum();
-        List<String> lore = gui.getStringList("items.pending.lore").stream().map(s -> color(s.replace("%pending_total%", String.valueOf(total)))).toList();
-        inv.setItem(Math.max(0, Math.min(size - 1, pendingSlot)), item(material(gui.getString("items.pending.material", "CHEST"), Material.CHEST),
-                color(gui.getString("items.pending.name", "&aYour Pending Keys")), lore));
+        List<String> statusLore = gui.getStringList("items.status.lore").stream().map(this::color).toList();
+        inv.setItem(statusSlot, item(material(gui.getString("items.status.material", "LIME_DYE"), Material.LIME_DYE),
+                gui.getString("items.status.name", "&aOnline-only rewards"), statusLore));
+
         if (p.hasPermission("shadowxkeyall.admin")) {
             inv.setItem(settingsSlot, item(material(gui.getString("items.settings.material", "COMPARATOR"), Material.COMPARATOR),
                     gui.getString("items.settings.name", "&c&lAdmin Settings"),
@@ -607,9 +539,6 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     @EventHandler public void onJoin(PlayerJoinEvent e) {
         Player p = e.getPlayer();
         activity.put(p.getUniqueId(), System.currentTimeMillis());
-        applyJoinBonuses(p);
-        if (timersRunning && !getConfig().getBoolean("maintenance.enabled", false)
-                && getConfig().getBoolean("distribution.retry-pending-on-join", true)) deliverPending(p);
         updateBar(p);
         updateScoreboard(p);
     }
@@ -806,10 +735,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                         if (!give(target, args[2], n)) throw new IllegalStateException("Reward command failed; check rewards.yml.");
                         send(sender, "&aReward processed for online player.");
                     } else {
-                        org.bukkit.OfflinePlayer offline = Bukkit.getOfflinePlayer(args[1]);
-                        queue(offline.getUniqueId(), args[2], n);
-                        saveData();
-                        send(sender, "&aQueued " + n + " " + args[2] + " key(s) for " + args[1] + ".");
+                        throw new IllegalArgumentException("Offline rewards are disabled. The target player must be online.");
                     }
                 }
                 case "giveall" -> {
@@ -818,37 +744,12 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                     int done = 0; for (Player p : Bukkit.getOnlinePlayers()) if (give(p, args[1], n)) done++;
                     send(sender, "&aProcessed rewards for " + done + " online player(s).");
                 }
-                case "pending" -> {
-                    if (args.length < 2) throw new IllegalArgumentException("Usage: /keyall pending <player>");
-                    org.bukkit.OfflinePlayer target = Bukkit.getOfflinePlayer(args[1]);
-                    Map<String, Integer> map = pending.getOrDefault(target.getUniqueId(), Collections.emptyMap());
-                    send(sender, "&ePending keys: &f" + map);
-                }
-                case "clearpending" -> {
-                    if (args.length < 2) throw new IllegalArgumentException("Usage: /keyall clearpending <player>");
-                    pending.remove(Bukkit.getOfflinePlayer(args[1]).getUniqueId()); send(sender, "&aPending rewards cleared.");
-                }
-                case "boost" -> {
-                    if (args.length < 2) throw new IllegalArgumentException("Usage: /keyall boost <off|multiplier> [seconds]");
-                    if (args[1].equalsIgnoreCase("off")) {
-                        boostMultiplier = 1.0; boostExpiresAt = 0L;
-                        send(sender, "&eKeyAll boost disabled.");
-                    } else {
-                        if (args.length < 3) throw new IllegalArgumentException("Usage: /keyall boost <multiplier> <seconds>");
-                        double multiplier = Double.parseDouble(args[1]);
-                        long seconds = Long.parseLong(args[2]);
-                        if (multiplier < 1.0 || multiplier > 10.0 || seconds < 1) throw new IllegalArgumentException("Multiplier must be 1-10 and duration must be positive.");
-                        boostMultiplier = multiplier;
-                        boostExpiresAt = System.currentTimeMillis() + seconds * 1000L;
-                        send(sender, "&aKeyAll boost set to x" + multiplier + " for " + format(seconds * 1000L) + ".");
-                    }
-                    saveData();
-                }
+
+
+
+
                 case "stats" -> {
-                    int pendingPlayers = pending.size();
-                    int pendingTotal = pending.values().stream().flatMap(map -> map.values().stream()).mapToInt(Integer::intValue).sum();
                     send(sender, "&eKeys: &b" + nextRuns.size() + " &7| &eOnline: &b" + Bukkit.getOnlinePlayers().size());
-                    send(sender, "&ePending players: &b" + pendingPlayers + " &7| &ePending keys: &b" + pendingTotal);
                     send(sender, "&eHistory entries: &b" + history.size());
                 }
                 case "history" -> {
@@ -873,9 +774,8 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
 
     public String placeholderValue(String identifier, Player player) {
         if (identifier.equalsIgnoreCase("keys_count")) return String.valueOf(nextRuns.size());
-        if (identifier.equalsIgnoreCase("pending_total")) {
-            return String.valueOf(pending.getOrDefault(player.getUniqueId(), Collections.emptyMap()).values().stream().mapToInt(Integer::intValue).sum());
-        }
+
+
         if (identifier.equalsIgnoreCase("next_key")) {
             String id = nearestTimer();
             return id == null ? "" : id;
@@ -888,80 +788,33 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
             String id = identifier.substring(5);
             return nextRuns.containsKey(id) ? format(Math.max(0, nextRuns.get(id) - System.currentTimeMillis())) : "";
         }
-        if (identifier.startsWith("pending_")) {
-            String id = identifier.substring(8);
-            return String.valueOf(pending.getOrDefault(player.getUniqueId(), Collections.emptyMap()).getOrDefault(id, 0));
-        }
+
+
         return null;
     }
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return List.of("status", "start", "stop", "pause", "resume", "reload", "set", "setinterval", "timer", "setamount", "setcommand", "addcommand", "listcommands", "clearcommands", "addkey", "removekey", "reset", "give", "giveall", "pending", "clearpending", "history", "stats", "preview", "settings", "boost").stream().filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+        if (args.length == 1) return List.of("status", "start", "stop", "pause", "resume", "reload", "set", "setinterval", "timer", "setamount", "setcommand", "addcommand", "listcommands", "clearcommands", "addkey", "removekey", "reset", "give", "giveall", "history", "stats", "preview", "settings").stream().filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
         if (args.length == 2 && List.of("set", "setinterval", "timer", "setamount", "setcommand", "addcommand", "listcommands", "reset", "giveall", "removekey").contains(args[0].toLowerCase(Locale.ROOT))) return keyIds().stream().filter(s -> s.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
-        if (args.length == 2 && List.of("give", "pending", "clearpending").contains(args[0].toLowerCase(Locale.ROOT))) return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(s -> s.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+        if (args.length == 2 && List.of("give").contains(args[0].toLowerCase(Locale.ROOT))) return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(s -> s.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
         if (args.length == 3 && args[0].equalsIgnoreCase("give")) return keyIds().stream().filter(s -> s.startsWith(args[2].toLowerCase(Locale.ROOT))).toList();
         return Collections.emptyList();
     }
 
     private void refreshBars() { for (Player p : Bukkit.getOnlinePlayers()) { updateBar(p); updateScoreboard(p); } }
 
-    private void applyJoinBonuses(Player player) {
-        UUID uuid = player.getUniqueId();
-        boolean firstJoin = !playersData.getBoolean("players." + uuid + ".first-join-claimed", false);
-        LocalDate today = LocalDate.now();
-        LocalDate monday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
-        YearMonth month = YearMonth.from(today);
-        for (String id : keyIds()) {
-            String base = "keys." + id + ".";
-            if (firstJoin) grantBonus(player, id, rewards.getInt(base + "first-join-bonus", 0), "first-join");
-            claimCalendarBonus(player, id, "daily", rewards.getInt(base + "daily-bonus", 0), today.toString());
-            claimCalendarBonus(player, id, "weekly", rewards.getInt(base + "weekly-bonus", 0), monday.toString());
-            claimCalendarBonus(player, id, "monthly", rewards.getInt(base + "monthly-bonus", 0), month.toString());
-        }
-        if (firstJoin) playersData.set("players." + uuid + ".first-join-claimed", true);
-        saveData();
-    }
 
-    private void claimCalendarBonus(Player player, String id, String period, int count, String periodKey) {
-        if (count <= 0 && !period.equals("daily")) return;
-        String path = "players." + player.getUniqueId() + ".claims." + period + "." + id;
-        if (periodKey.equals(playersData.getString(path, ""))) return;
-        if (count > 0) grantBonus(player, id, count, period);
-        playersData.set(path, periodKey);
-        if (period.equals("daily")) {
-            String streakPath = "players." + player.getUniqueId() + ".streak." + id;
-            String previous = playersData.getString(streakPath + ".last-day", "");
-            LocalDate current = LocalDate.parse(periodKey);
-            int streak = previous.equals(current.minusDays(1).toString())
-                    ? playersData.getInt(streakPath + ".days", 0) + 1 : 1;
-            playersData.set(streakPath + ".days", streak);
-            playersData.set(streakPath + ".last-day", periodKey);
-            int every = rewards.getInt("keys." + id + ".streak-every-days", 0);
-            int streakBonus = rewards.getInt("keys." + id + ".streak-bonus", 0);
-            if (every > 0 && streakBonus > 0 && streak % every == 0)
-                grantBonus(player, id, streakBonus, "streak-" + streak);
-        }
-    }
-
-    private void grantBonus(Player player, String id, int count, String reason) {
-        if (count <= 0 || !nextRuns.containsKey(id)) return;
-        if (!eligible(player, id) || !give(player, id, count)) queue(player.getUniqueId(), id, count);
-        addHistory("BONUS type=" + reason + " player=" + player.getUniqueId() + " key=" + id + " amount=" + count);
-    }
 
     private void grantScheduled(String scheduleName, List<String> ids) {
         for (String id : ids) {
             if (!nextRuns.containsKey(id)) { getLogger().warning("schedules.yml: unknown key id '" + id + "' in " + scheduleName); continue; }
-            int count = amount(id), delivered = 0, queued = 0;
+            int count = amount(id), delivered = 0;
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (!eligible(player, id)) continue;
-                if (give(player, id, count)) delivered++; else { queue(player.getUniqueId(), id, count); queued++; }
+                if (give(player, id, count)) delivered++;
+                else getLogger().warning("Scheduled reward failed for " + player.getName() + " (key=" + id + "); no retry will be queued.");
             }
-            for (org.bukkit.OfflinePlayer off : Bukkit.getOfflinePlayers()) {
-                if (off.isOnline() || !off.hasPlayedBefore()) continue;
-                queue(off.getUniqueId(), id, count); queued++;
-            }
-            addHistory("SCHEDULE name=" + scheduleName + " key=" + id + " online=" + delivered + " queued=" + queued);
-            getLogger().info("Schedule " + scheduleName + " granted " + id + ": online=" + delivered + ", queued=" + queued);
+            addHistory("SCHEDULE name=" + scheduleName + " key=" + id + " online=" + delivered);
+            getLogger().info("Schedule " + scheduleName + " granted " + id + ": online=" + delivered + ", offline queue disabled.");
         }
         saveData();
     }
@@ -1080,17 +933,12 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                 getLogger().warning("integrations.voting.keys contains unknown key id '" + id + "'.");
                 continue;
             }
-            if (online != null && eligible(online, id) && give(online, id, voteAmount)) {
-                processed++;
-            } else {
-                queue(offline.getUniqueId(), id, voteAmount);
-                processed++;
-            }
+            if (online != null && eligible(online, id) && give(online, id, voteAmount)) processed++;
+            else getLogger().info("Skipped vote reward for " + username + " (offline or ineligible); offline rewards are disabled.");
         }
         if (processed == 0) return;
         addHistory("VOTE player=" + offline.getUniqueId() + " keys=" + keys + " amount=" + voteAmount);
-        if (online == null) getLogger().info("Queued vote rewards for offline player " + username + ".");
-        else online.sendMessage(color(msg("prefix") + "&aVote rewards processed. Thank you for voting!"));
+        if (online != null) online.sendMessage(color(msg("prefix") + "&aVote rewards processed. Thank you for voting!"));
         saveData();
         sendDiscord("Vote reward processed for **" + username + "**.");
     }
