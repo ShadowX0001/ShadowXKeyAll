@@ -27,13 +27,14 @@ items:
     slot: 32
     material: BOOK
     name: "&bDistribution History"
-  pending:
+  status:
     slot: 40
-    material: CHEST
-    name: "&aYour Pending Keys"
+    material: LIME_DYE
+    name: "&aOnline-only distribution"
     lore:
-      - "&7%pending_total% key(s) waiting"
-
+      - "&7Only currently online eligible players"
+      - "&7receive keys when a timer completes."
+      - "&cOffline queue and pending rewards are disabled."
   settings:
     slot: 44
     material: COMPARATOR
