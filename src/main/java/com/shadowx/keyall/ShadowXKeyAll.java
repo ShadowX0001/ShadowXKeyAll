@@ -84,7 +84,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         broadcast(msg("announcements.distributed"),Map.of("%amount%",String.valueOf(amount()),"%key%",key(),"%online%",String.valueOf(paid),"%offline%","0"));
         for(Player p:Bukkit.getOnlinePlayers())playConfigured(p,"reward");
         soundMarks.clear();
-        getLogger().info("KeyAll cycle: "+paid+" delivered online; "+queued+" queued offline.");
+        getLogger().info("KeyAll cycle completed: "+paid+" eligible online players received rewards; offline queue is disabled.");
         nextRun=System.currentTimeMillis()+intervalMillis();saveData();
     }
     private boolean eligible(Player p){
