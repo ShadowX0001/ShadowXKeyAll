@@ -3,12 +3,12 @@ version: '${version}'
 main: com.shadowx.keyall.ShadowXKeyAll
 api-version: '1.21'
 authors: [ShadowX0001]
-description: Multi-key timed crate distribution with persistent offline rewards.
-softdepend: [PlaceholderAPI, ExcellentCrates, CrazyCrates, PhoenixCrates, Votifier ]
+description: Configurable multi-key timed crate distribution for online players.
+softdepend: [PlaceholderAPI, ExcellentCrates, CrazyCrates, PhoenixCrates, Votifier]
 commands:
   shadowxkeyall:
     description: ShadowXKeyAll main command and administration
-    usage: /shadowxkeyall [status|start|stop|pause|resume|reload|give|giveall|set|reset|history|stats|preview|settings|boost]
+    usage: /shadowxkeyall [status|start|stop|pause|resume|reload|setinterval|timer|setamount|setcommand|addcommand|listcommands|clearcommands|addkey|removekey|give|giveall|reset|history|stats|preview|settings]
     aliases: [keyall, ska]
 permissions:
   shadowxkeyall.admin:
