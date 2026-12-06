@@ -724,7 +724,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                     countdownMarks.removeIf(mark -> mark.contains(":" + args[1] + ":"));
                     saveRewards();
                     saveData();
-                    send(sender, "&aRemoved key &b" + args[1] + "&a and its queued rewards.");
+                    send(sender, "&aRemoved key &b" + args[1] + "&a.");
                 }
                 case "give" -> {
                     if (args.length < 4) throw new IllegalArgumentException("Usage: /keyall give <player> <keyId> <amount>");
