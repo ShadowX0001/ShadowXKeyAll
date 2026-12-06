@@ -22,7 +22,6 @@ import java.util.*;
 public final class ShadowXKeyAll extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
     private long nextRun, pausedRemaining=-1, lastSave;
     private boolean running;
-    private final Map<UUID,Integer> pending=new HashMap<>();
     private final Map<UUID,Long> activity=new HashMap<>();
     private final Map<UUID,BossBar> bars=new HashMap<>();
     private BukkitTask ticker;
@@ -36,7 +35,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         if(command!=null){command.setExecutor(this);command.setTabCompleter(this);}
         Bukkit.getPluginManager().registerEvents(this,this);
         ticker=Bukkit.getScheduler().runTaskTimer(this,this::tick,20L,20L);
-        for(Player p:Bukkit.getOnlinePlayers()){activity.put(p.getUniqueId(),System.currentTimeMillis());updateBar(p);deliverPending(p);}
+        for(Player p:Bukkit.getOnlinePlayers()){activity.put(p.getUniqueId(),System.currentTimeMillis());updateBar(p);}
         getLogger().info("ShadowXKeyAll enabled; timer restored.");
     }
     @Override public void onDisable(){if(ticker!=null)ticker.cancel();saveData();bars.values().forEach(BossBar::removeAll);bars.clear();}
@@ -79,15 +78,10 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         if(now-lastSave>=Math.max(10,getConfig().getLong("storage.save-interval-seconds",30))*1000L){saveData();lastSave=now;}
     }
     private void distribute(){
-        int paid=0,queued=0;
-        for(Player p:Bukkit.getOnlinePlayers())if(eligible(p)){if(reward(p,amount(),key()))paid++;else if(getConfig().getStringList("distribution.commands").isEmpty())pending.merge(p.getUniqueId(),amount(),Integer::sum);}
-        if(mode().equalsIgnoreCase("ONLINE_AND_OFFLINE")){
-            for(OfflinePlayer p:Bukkit.getOfflinePlayers()){
-                if(p.isOnline()||!p.hasPlayedBefore())continue;
-                pending.merge(p.getUniqueId(),amount(),Integer::sum);queued++;
-            }
-        }
-        broadcast(msg("announcements.distributed"),Map.of("%amount%",String.valueOf(amount()),"%key%",key(),"%online%",String.valueOf(paid),"%offline%",String.valueOf(queued)));
+        int paid=0;
+        // One distribution per timer cycle; online eligible players only. No offline queue/replay.
+        for(Player p:Bukkit.getOnlinePlayers()) if(eligible(p) && reward(p,amount(),key())) paid++;
+        broadcast(msg("announcements.distributed"),Map.of("%amount%",String.valueOf(amount()),"%key%",key(),"%online%",String.valueOf(paid),"%offline%","0"));
         for(Player p:Bukkit.getOnlinePlayers())playConfigured(p,"reward");
         soundMarks.clear();
         getLogger().info("KeyAll cycle: "+paid+" delivered online; "+queued+" queued offline.");
@@ -113,10 +107,6 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         }
         return success;
     }
-    private void deliverPending(Player p){
-        int owed=pending.getOrDefault(p.getUniqueId(),0);if(owed<=0||!eligible(p))return;
-        if(reward(p,owed,key())){pending.remove(p.getUniqueId());saveData();}
-    }
     private void updateBar(Player p){
         if(!getConfig().getBoolean("countdown.bossbar",true))return;
         BossBar bar=bars.computeIfAbsent(p.getUniqueId(),id->Bukkit.createBossBar("",parseColor(getConfig().getString("countdown.bossbar-color","BLUE")),parseStyle(getConfig().getString("countdown.bossbar-style","SOLID"))));
@@ -133,11 +123,11 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         Material material=Material.matchMaterial(getConfig().getString("gui.material","TRIPWIRE_HOOK"));if(material==null)material=Material.TRIPWIRE_HOOK;
         ItemStack item=new ItemStack(material);ItemMeta meta=item.getItemMeta();
         meta.setDisplayName(color("&bNext Key Reward"));
-        meta.setLore(List.of(color("&7Crate: &f"+key()),color("&7Amount: &f"+amount()),color("&7Next distribution: &f"+format(Math.max(0,nextRun-System.currentTimeMillis()))),color("&7Pending keys: &f"+pending.getOrDefault(p.getUniqueId(),0))));
+        meta.setLore(List.of(color("&7Crate: &f"+key()),color("&7Amount: &f"+amount()),color("&7Next distribution: &f"+format(Math.max(0,nextRun-System.currentTimeMillis()))),color("&8Online eligible players only")));
         item.setItemMeta(meta);int slot=Math.max(0,Math.min(size-1,getConfig().getInt("gui.info-slot",13)));inv.setItem(slot,item);p.openInventory(inv);
     }
     @EventHandler public void onInventoryClick(InventoryClickEvent e){if(e.getView().getTitle().equals(color(getConfig().getString("gui.title","&8ShadowXKeyAll"))))e.setCancelled(true);}
-    @EventHandler public void onJoin(PlayerJoinEvent e){Player p=e.getPlayer();activity.put(p.getUniqueId(),System.currentTimeMillis());deliverPending(p);updateBar(p);}
+    @EventHandler public void onJoin(PlayerJoinEvent e){Player p=e.getPlayer();activity.put(p.getUniqueId(),System.currentTimeMillis());updateBar(p);}
     @EventHandler public void onQuit(PlayerQuitEvent e){BossBar b=bars.remove(e.getPlayer().getUniqueId());if(b!=null)b.removeAll();}
     @EventHandler public void onMove(PlayerMoveEvent e){if(e.getTo()!=null&&(e.getFrom().getBlockX()!=e.getTo().getBlockX()||e.getFrom().getBlockY()!=e.getTo().getBlockY()||e.getFrom().getBlockZ()!=e.getTo().getBlockZ()))activity.put(e.getPlayer().getUniqueId(),System.currentTimeMillis());}
     @EventHandler public void onInteract(PlayerInteractEvent e){activity.put(e.getPlayer().getUniqueId(),System.currentTimeMillis());}
@@ -159,16 +149,14 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                 case "give"->{if(args.length<3)throw new IllegalArgumentException("Usage: /keyall give <player> <amount>");Player target=Bukkit.getPlayerExact(args[1]);if(target==null)throw new IllegalArgumentException("Player must be online.");if(!reward(target,Math.max(1,Integer.parseInt(args[2])),key()))throw new IllegalStateException("Reward command failed; check distribution.commands.");send(sender,"&aReward issued.");}
                 case "giveall"->{int n=args.length>1?Math.max(1,Integer.parseInt(args[1])):1;for(Player p:Bukkit.getOnlinePlayers())reward(p,n,key());send(sender,"&aRewards processed.");}
                 case "preview"->send(sender,"&ePreview: &f"+amount()+"x "+key()+" in "+format(Math.max(0,nextRun-System.currentTimeMillis())));
-                case "pending"->{if(args.length<2)throw new IllegalArgumentException("Usage: /keyall pending <player>");OfflinePlayer target=Bukkit.getOfflinePlayer(args[1]);send(sender,"&ePending: &f"+pending.getOrDefault(target.getUniqueId(),0));}
-                case "clearpending"->{if(args.length<2)throw new IllegalArgumentException("Usage: /keyall clearpending <player>");OfflinePlayer target=Bukkit.getOfflinePlayer(args[1]);pending.remove(target.getUniqueId());send(sender,"&aPending rewards cleared.");}
                 default->send(sender,msg("help"));
             }
         }catch(NumberFormatException ex){send(sender,"&cInvalid number.");}catch(IllegalArgumentException|IllegalStateException ex){send(sender,"&c"+ex.getMessage());}
         saveData();return true;
     }
     @Override public List<String> onTabComplete(CommandSender s,Command c,String alias,String[] args){
-        if(args.length==1)return List.of("status","start","stop","pause","resume","reload","set","give","giveall","preview","pending","clearpending").stream().filter(v->v.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
-        if(args.length==2&&(args[0].equalsIgnoreCase("give")||args[0].equalsIgnoreCase("pending")||args[0].equalsIgnoreCase("clearpending")))return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(n->n.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+        if(args.length==1)return List.of("status","start","stop","pause","resume","reload","set","give","giveall","preview").stream().filter(v->v.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+        if(args.length==2&&args[0].equalsIgnoreCase("give"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).filter(n->n.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
         return Collections.emptyList();
     }
     private void send(CommandSender s,String message){s.sendMessage(color(msg("prefix")+message));}
@@ -180,11 +168,9 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         if(!getDataFolder().exists())getDataFolder().mkdirs();
         var data=org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(dataFile());
         nextRun=data.getLong("next-run",0);running=data.getBoolean("running",getConfig().getBoolean("timer.start-on-enable",true));pausedRemaining=data.getLong("paused-remaining",-1);
-        if(data.isConfigurationSection("pending"))for(String id:data.getConfigurationSection("pending").getKeys(false))try{pending.put(UUID.fromString(id),data.getInt("pending."+id));}catch(IllegalArgumentException ignored){}
     }
     private void saveData(){
         var data=new org.bukkit.configuration.file.YamlConfiguration();data.set("next-run",nextRun);data.set("running",running);data.set("paused-remaining",pausedRemaining);
-        pending.forEach((uuid,count)->data.set("pending."+uuid,count));
         try{data.save(dataFile());}catch(IOException ex){getLogger().severe("Could not save data.yml: "+ex.getMessage());}
     }
 }
