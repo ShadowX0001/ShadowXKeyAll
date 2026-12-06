@@ -177,9 +177,11 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
             String path = "keys." + id;
             if (rewards.getLong(path + ".interval-seconds", 0) < 1)
                 getLogger().warning("rewards.yml: " + path + ".interval-seconds must be at least 1; using 3600.");
-            String mode = rewards.getString(path + ".mode", getConfig().getString("distribution.default-mode", "ONLINE_AND_OFFLINE"));
-            if (!List.of("ONLINE_ONLY", "OFFLINE_ONLY", "ONLINE_AND_OFFLINE", "BOTH").contains(mode.toUpperCase(Locale.ROOT)))
-                getLogger().warning("rewards.yml: invalid mode for " + id + "; using ONLINE_AND_OFFLINE.");
+            String mode = rewards.getString(path + ".mode", "ONLINE_ONLY");
+            if (!mode.equalsIgnoreCase("ONLINE_ONLY")) {
+                rewards.set(path + ".mode", "ONLINE_ONLY");
+                getLogger().warning("rewards.yml: " + id + " forced to ONLINE_ONLY; offline modes are disabled.");
+            }
         }
     }
 
@@ -244,7 +246,6 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         }
         return seconds * 1000L;
     }
-    private String mode(String id) { return rewards.getString("keys." + id + ".mode", getConfig().getString("distribution.default-mode", "ONLINE_AND_OFFLINE")); }
 
     private void tick() {
         if (!getConfig().getBoolean("maintenance.enabled", false)) runSchedules();
@@ -708,7 +709,7 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                     rewards.set(base + "display-name", id);
                     rewards.set(base + "interval-seconds", seconds);
                     rewards.set(base + "amount", count);
-                    rewards.set(base + "mode", "ONLINE_AND_OFFLINE");
+                    rewards.set(base + "mode", "ONLINE_ONLY");
                     rewards.set(base + "commands", new ArrayList<String>());
                     nextRuns.put(id, System.currentTimeMillis() + seconds * 1000L);
                     saveRewards();
@@ -721,8 +722,6 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
                     nextRuns.remove(args[1]);
                     pausedRemaining.remove(args[1]);
                     countdownMarks.removeIf(mark -> mark.contains(":" + args[1] + ":"));
-                    pending.values().forEach(map -> map.remove(args[1]));
-                    pending.entrySet().removeIf(entry -> entry.getValue().isEmpty());
                     saveRewards();
                     saveData();
                     send(sender, "&aRemoved key &b" + args[1] + "&a and its queued rewards.");
