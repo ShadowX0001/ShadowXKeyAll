@@ -300,6 +300,25 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
     }
 
     private void distribute(String id) {
+        // Claim the expired timer cycle and persist the next deadline BEFORE running
+        // any external crate command. This makes the cycle at-most-once across reloads
+        // and prevents a second scheduler/tick from replaying the same grant.
+        long cycleDeadline = nextRuns.getOrDefault(id, 0L);
+        long now = System.currentTimeMillis();
+        if (!timersRunning || cycleDeadline <= 0L || now < cycleDeadline) return;
+        String claimPath = "cycle-claims." + id;
+        if (playersData.getLong(claimPath, 0L) == cycleDeadline) {
+            nextRuns.put(id, now + interval(id));
+            saveData();
+            getLogger().warning("Skipped already-claimed duplicate timer cycle for key '" + id + "'.");
+            return;
+        }
+        playersData.set(claimPath, cycleDeadline);
+        nextRuns.put(id, now + interval(id));
+        countdownMarks.removeIf(mark -> mark.startsWith(id + ":") || mark.startsWith("sound:" + id + ":")
+                || mark.startsWith("chat:" + id + ":") || mark.startsWith("announce:" + id + ":"));
+        saveData();
+
         int delivered = 0;
         int count = amount(id);
         for (Player player : Bukkit.getOnlinePlayers()) {
@@ -311,11 +330,10 @@ public final class ShadowXKeyAll extends JavaPlugin implements Listener, Command
         text = text.replace("%key%", displayName(id)).replace("%amount%", String.valueOf(count))
                 .replace("%online%", String.valueOf(delivered)).replace("%offline%", "0");
         if (announcements.getBoolean("channels.chat", true)) broadcast(text);
-        addHistory("DISTRIBUTE key=" + id + " amount=" + count + " online=" + delivered + " offline=0");
-        nextRuns.put(id, System.currentTimeMillis() + interval(id));
-        countdownMarks.removeIf(mark -> mark.startsWith(id + ":") || mark.startsWith("sound:" + id + ":") || mark.startsWith("chat:" + id + ":") || mark.startsWith("announce:" + id + ":"));
+        addHistory("DISTRIBUTE key=" + id + " amount=" + count + " online=" + delivered + " offline=0 cycle=" + cycleDeadline);
         saveData();
-        getLogger().info("Key cycle " + id + ": delivered=" + delivered + ", offline queue disabled.");
+        getLogger().info("Key cycle " + id + ": delivered=" + delivered + ", amount-per-player=" + count
+                + ", cycle=" + cycleDeadline + ", offline queue disabled.");
         sendDiscord("Key cycle **" + id + "**: delivered " + delivered + " online rewards. Offline queue disabled.");
     }
 

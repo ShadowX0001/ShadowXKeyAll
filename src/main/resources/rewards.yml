@@ -8,8 +8,7 @@ keys:
     player-interval-seconds: 0 # 0 disables individual cooldowns
     amount: 1
     mode: ONLINE_ONLY
-    commands:
-      - "crazycrates give virtual vote %amount% %player%"
+    commands: [] # Set your crate plugin command with /keyall setcommand vote <command>
     permission: ""
     minimum-playtime-seconds: 0
     worlds-blacklist: []
@@ -25,8 +24,7 @@ keys:
     interval-seconds: 7200
     amount: 1
     mode: ONLINE_ONLY
-    commands:
-      - "crazycrates give virtual rare %amount% %player%"
+    commands: [] # Set your crate plugin command with /keyall setcommand rare <command>
     permission: ""
     minimum-playtime-seconds: 0
     worlds-blacklist: []
